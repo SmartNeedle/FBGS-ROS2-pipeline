@@ -16,6 +16,8 @@ Options:
   --bridge-ip <value>     OpenIGTLink IP/host for client mode (default: 127.0.0.1).
   --bridge-mode <value>   OpenIGTLink mode: server or client (default: server).
   --full-frame-input      Use the full raw ROS topic for processing (comparison mode).
+  --spatial-shape         Publish the frozen Prostate comparison shape.
+  --bridge-input-topic    PoseArray topic to forward to Slicer (default: /needle/state/current_shape).
   -h, --help              Show this help text.
 USAGE
 }
@@ -29,6 +31,8 @@ BRIDGE_MODE="server"
 COMPACT_TOPIC="/needle/fbg_sensor_frame"
 COMPACT_ENABLED="true"
 SENSOR_INPUT_TOPIC="/needle/fbg_sensor_frame"
+ENABLE_SPATIAL_SHAPE="false"
+BRIDGE_INPUT_TOPIC="/needle/state/current_shape"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -66,6 +70,15 @@ while [[ $# -gt 0 ]]; do
       COMPACT_ENABLED="false"
       SENSOR_INPUT_TOPIC="/needle/fbg_frame"
       shift
+      ;;
+    --spatial-shape)
+      ENABLE_SPATIAL_SHAPE="true"
+      shift
+      ;;
+    --bridge-input-topic)
+      [[ $# -ge 2 ]] || { echo "Error: --bridge-input-topic requires a value." >&2; usage; exit 1; }
+      BRIDGE_INPUT_TOPIC="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -108,4 +121,6 @@ ros2 launch ros2_smartneedle_adapter full_pipeline.launch.py \
   bridge_port:="$BRIDGE_PORT" \
   compact_topic:="$COMPACT_TOPIC" \
   compact_enabled:="$COMPACT_ENABLED" \
-  sensor_input_topic:="$SENSOR_INPUT_TOPIC"
+  sensor_input_topic:="$SENSOR_INPUT_TOPIC" \
+  enable_spatial_shape:="$ENABLE_SPATIAL_SHAPE" \
+  bridge_input_topic:="$BRIDGE_INPUT_TOPIC"

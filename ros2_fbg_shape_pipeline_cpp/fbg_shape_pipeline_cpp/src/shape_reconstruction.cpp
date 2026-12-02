@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <locale>
+#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -113,6 +116,28 @@ geometry_msgs::msg::Quaternion to_message(const Quaternion & rotation)
   return result;
 }
 
+geometry_msgs::msg::Pose to_message(const PoseState & state)
+{
+  geometry_msgs::msg::Pose pose;
+  pose.position.x = state.position[0];
+  pose.position.y = state.position[1];
+  pose.position.z = state.position[2];
+  pose.orientation = to_message(state.rotation);
+  return pose;
+}
+
+template<class Values>
+void read_finite(std::istream & input, Values & values, const std::string & model_file)
+{
+  for (double & value : values) {
+    if (!(input >> value) || !std::isfinite(value)) {
+      throw std::runtime_error("Invalid numeric data in frozen spatial model: " + model_file);
+    }
+  }
+}
+
+constexpr double kGeometryToleranceMm = 1e-8;
+
 }  // namespace
 
 geometry_msgs::msg::PoseArray reconstruct_shape(
@@ -151,9 +176,7 @@ geometry_msgs::msg::PoseArray reconstruct_shape(
   PoseState state;
   double current_s = 0.0;
   pose_array.poses.reserve(arc_lengths.size() + 1U);
-  geometry_msgs::msg::Pose base_pose;
-  base_pose.orientation = to_message(state.rotation);
-  pose_array.poses.push_back(base_pose);
+  pose_array.poses.push_back(to_message(state));
 
   for (std::size_t i = 0; i < arc_lengths.size(); ++i) {
     const double target_s = i + 1U == arc_lengths.size() ? needle_length_mm :
@@ -161,12 +184,7 @@ geometry_msgs::msg::PoseArray reconstruct_shape(
     const double segment_length = target_s - current_s;
     const Vec3 kappa {{kappa_x[i], kappa_y[i], kappa_z[i]}};
     state = integrate_segment(state, kappa, segment_length);
-    geometry_msgs::msg::Pose pose;
-    pose.position.x = state.position[0];
-    pose.position.y = state.position[1];
-    pose.position.z = state.position[2];
-    pose.orientation = to_message(state.rotation);
-    pose_array.poses.push_back(pose);
+    pose_array.poses.push_back(to_message(state));
     current_s = target_s;
   }
 
@@ -181,6 +199,86 @@ geometry_msgs::msg::PoseArray reconstruct_shape(
   return reconstruct_shape(
     frame.arc_lengths, frame.kappa_x, frame.kappa_y, frame.kappa_z,
     needle_length_mm, frame_id);
+}
+
+FrozenSpatialReconstructor::FrozenSpatialReconstructor(const std::string & model_file)
+{
+  std::ifstream input(model_file);
+  input.imbue(std::locale::classic());
+  std::string format;
+  if (!(input >> format >> first_fbg_index_) || format != "fbg_spatial_prostate_v5" ||
+    first_fbg_index_ != 3U)
+  {
+    throw std::runtime_error("Invalid frozen Prostate spatial model: " + model_file);
+  }
+  read_finite(input, sensor_positions_mm_, model_file);
+  read_finite(input, nodes_mm_, model_file);
+  if (nodes_mm_.front() != 0.0) {
+    throw std::runtime_error("Frozen spatial grid must start at the needle base: " + model_file);
+  }
+  for (std::size_t i = 1; i < nodes_mm_.size(); ++i) {
+    const double step = nodes_mm_[i] - nodes_mm_[i - 1];
+    if (step <= 0.0 || step > 2.0 + kGeometryToleranceMm) {
+      throw std::runtime_error("Invalid step in frozen spatial grid: " + model_file);
+    }
+  }
+  for (double position : sensor_positions_mm_) {
+    if (std::find(nodes_mm_.begin(), nodes_mm_.end(), position) == nodes_mm_.end()) {
+      throw std::runtime_error("Frozen spatial grid is missing an FBG position: " + model_file);
+    }
+  }
+  for (auto & row : weights_) {
+    read_finite(input, row, model_file);
+  }
+  if (input >> format) {
+    throw std::runtime_error("Unexpected trailing data in frozen spatial model: " + model_file);
+  }
+}
+
+bool FrozenSpatialReconstructor::matches_geometry(
+  std::size_t first_fbg_index, const std::vector<double> & sensor_positions_mm,
+  double needle_length_mm) const
+{
+  const auto same_position = [](double a, double b) {
+      return std::abs(a - b) <= kGeometryToleranceMm;
+    };
+  return first_fbg_index == first_fbg_index_ &&
+         same_position(needle_length_mm, nodes_mm_.back()) &&
+         std::equal(
+           sensor_positions_mm.begin(), sensor_positions_mm.end(),
+           sensor_positions_mm_.begin(), sensor_positions_mm_.end(), same_position);
+}
+
+geometry_msgs::msg::PoseArray FrozenSpatialReconstructor::reconstruct(
+  const SensorValues & kappa_x, const SensorValues & kappa_y, const std::string & frame_id) const
+{
+  geometry_msgs::msg::PoseArray result;
+  result.header.frame_id = frame_id;
+  std::array<double, kObservationCount> observations;
+  // The frozen map packs sin then cos. Restore the live x/y order before SE(3).
+  std::copy(kappa_y.begin(), kappa_y.end(), observations.begin());
+  std::copy(kappa_x.begin(), kappa_x.end(), observations.begin() + kappa_y.size());
+  std::array<double, 2 * kNodeCount> fitted;
+  for (std::size_t i = 0; i < weights_.size(); ++i) {
+    fitted[i] = std::inner_product(
+      weights_[i].begin(), weights_[i].end(), observations.begin(), 0.0);
+    if (!std::isfinite(fitted[i])) {
+      return result;
+    }
+  }
+
+  PoseState state;
+  result.poses.reserve(nodes_mm_.size());
+  result.poses.push_back(to_message(state));
+  for (std::size_t i = 1; i < nodes_mm_.size(); ++i) {
+    const Vec3 midpoint {{
+        0.5 * (fitted[kNodeCount + i - 1] + fitted[kNodeCount + i]),
+        0.5 * (fitted[i - 1] + fitted[i]),
+        0.0}};
+    state = integrate_segment(state, midpoint, nodes_mm_[i] - nodes_mm_[i - 1]);
+    result.poses.push_back(to_message(state));
+  }
+  return result;
 }
 
 }  // namespace fbg_shape_pipeline_cpp

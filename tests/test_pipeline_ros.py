@@ -97,23 +97,29 @@ class PipelineTests(unittest.TestCase):
         rclpy.init()
         node = Node("full_frame_input_observer")
         shapes = []
+        spatial_shapes = []
         node.create_subscription(PoseArray, "/needle/state/current_shape", shapes.append, 1)
+        node.create_subscription(PoseArray, "/needle/state/spatial_shape", spatial_shapes.append, 1)
         log = tempfile.TemporaryFile(mode="w+")
         process = subprocess.Popen(
             ["bash", str(repo_root / "scripts" / "launch_interrogator_to_slicer_stack.sh"),
              "--install-setup", str(install_setup), "--tcp-host", "127.0.0.1",
              "--tcp-port", str(source.port), "--bridge-port", str(igtl_port),
-             "--full-frame-input"],
+             "--full-frame-input", "--spatial-shape"],
             cwd=repo_root, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             env=_test_environment(repo_root),
         )
         try:
             deadline = time.monotonic() + 20
-            while not shapes and process.poll() is None and time.monotonic() < deadline:
+            while ((not shapes or not spatial_shapes) and process.poll() is None
+                   and time.monotonic() < deadline):
                 rclpy.spin_once(node, timeout_sec=0.1)
             self.assertIsNone(process.poll(), "Full-frame pipeline exited during launch")
             self.assertTrue(shapes, "Full-frame pipeline produced no shape")
             self.assertEqual(len(shapes[-1].poses), 19)
+            self.assertTrue(spatial_shapes, "Enabled comparison topic produced no shape")
+            self.assertEqual(len(spatial_shapes[-1].poses), 106)
+            self.assertEqual(spatial_shapes[-1].header.frame_id, shapes[-1].header.frame_id)
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGINT)

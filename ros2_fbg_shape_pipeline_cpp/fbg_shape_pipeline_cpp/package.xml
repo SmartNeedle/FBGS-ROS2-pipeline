@@ -10,6 +10,7 @@
 
   <depend>fbg_shape_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>rcl_interfaces</depend>
   <depend>rclcpp</depend>
   <depend>boost</depend>
 

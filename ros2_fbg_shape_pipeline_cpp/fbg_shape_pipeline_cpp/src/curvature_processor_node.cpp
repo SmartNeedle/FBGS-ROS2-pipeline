@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
+#include "rcl_interfaces/msg/parameter_descriptor.hpp"
 
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "fbg_shape_msgs/msg/curvature_frame.hpp"
@@ -137,6 +138,25 @@ public:
 
     normalize_parameters();
 
+    rcl_interfaces::msg::ParameterDescriptor startup_parameter;
+    startup_parameter.read_only = true;
+    const bool enable_spatial_shape = declare_parameter<bool>(
+      "enable_spatial_shape", false, startup_parameter);
+    const auto spatial_model_file = declare_parameter<std::string>(
+      "spatial_model_file", "", startup_parameter);
+    if (enable_spatial_shape) {
+      spatial_model_ = std::make_unique<FrozenSpatialReconstructor>(spatial_model_file);
+      if (!spatial_model_->matches_geometry(
+          first_fbg_index_, sensor_arc_lengths_mm_, needle_length_mm_))
+      {
+        throw std::invalid_argument(
+                "The frozen Prostate spatial model requires its calibrated geometry and FBG channels 3-20.");
+      }
+      spatial_shape_publisher_ = create_publisher<geometry_msgs::msg::PoseArray>(
+        "/needle/state/spatial_shape", rclcpp::QoS(1));
+      RCLCPP_INFO(get_logger(), "Frozen spatial comparison enabled on /needle/state/spatial_shape");
+    }
+
     // Keep only the newest message in the DDS queue because this pipeline is
     // intended for real-time feedback, not historical replay.
     publisher_ = create_publisher<fbg_shape_msgs::msg::CurvatureFrame>(output_topic_, rclcpp::QoS(1));
@@ -222,6 +242,30 @@ private:
     return std::vector<double>(input.begin(), input.end());
   }
 
+  double aligned_angle(double angle, std::size_t sensor) const
+  {
+    return wrap_pi(
+      static_cast<double>(orientation_sign_[sensor]) * angle + orientation_offset_rad_[sensor]);
+  }
+
+  void publish_spatial_shape(
+    const fbg_shape_msgs::msg::FbgFrame & frame,
+    const std::vector<double> & raw_curvature, const std::vector<double> & raw_angle)
+  {
+    FrozenSpatialReconstructor::SensorValues kappa_x;
+    FrozenSpatialReconstructor::SensorValues kappa_y;
+    for (std::size_t i = 0; i < kappa_x.size(); ++i) {
+      const double angle = aligned_angle(raw_angle[i], i);
+      kappa_x[i] = raw_curvature[i] * std::cos(angle);
+      kappa_y[i] = raw_curvature[i] * std::sin(angle);
+    }
+    auto shape = spatial_model_->reconstruct(kappa_x, kappa_y, shape_frame_id_);
+    if (!shape.poses.empty()) {
+      shape.header.stamp = frame.header.stamp;
+      spatial_shape_publisher_->publish(shape);
+    }
+  }
+
   void handle_frame(const fbg_shape_msgs::msg::FbgFrame::SharedPtr msg)
   {
     if (diagnostics_enabled_) {
@@ -250,6 +294,9 @@ private:
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "Dropping nonfinite curvature/angle frame");
         return;
       }
+    }
+    if (spatial_model_) {
+      publish_spatial_shape(*msg, raw_curvature, raw_angle);
     }
     std::vector<double> raw_temperature;
     if (msg->temperature.size() >= required) {
@@ -286,8 +333,7 @@ private:
     for (std::size_t i = 0; i < n; ++i) {
       // Keep the interrogator convention: curvature is expressed in 1/mm.
       calibrated_curvature[i] = raw_curvature[i];
-      calibrated_angle[i] = wrap_pi(
-        static_cast<double>(orientation_sign_[i]) * raw_angle[i] + orientation_offset_rad_[i]);
+      calibrated_angle[i] = aligned_angle(raw_angle[i], i);
       kappa_x[i] = calibrated_curvature[i] * std::cos(calibrated_angle[i]);
       kappa_y[i] = calibrated_curvature[i] * std::sin(calibrated_angle[i]);
       kappa_z[i] = 0.0;
@@ -387,6 +433,8 @@ private:
 
   rclcpp::Publisher<fbg_shape_msgs::msg::CurvatureFrame>::SharedPtr publisher_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr shape_publisher_;
+  std::unique_ptr<FrozenSpatialReconstructor> spatial_model_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr spatial_shape_publisher_;
   rclcpp::Subscription<fbg_shape_msgs::msg::FbgFrame>::SharedPtr subscription_;
 };
 

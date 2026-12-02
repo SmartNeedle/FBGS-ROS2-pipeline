@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include "fbg_shape_pipeline_cpp/frame_parser.hpp"
 #include "fbg_shape_pipeline_cpp/shape_reconstruction.hpp"
@@ -173,6 +174,62 @@ TEST(Reconstruction, SmallAngleLimitIsStable)
   EXPECT_NEAR(shape.poses.back().position.z, 100.0, 1e-10);
   EXPECT_NEAR(shape.poses.back().orientation.x, 5e-11, 1e-18);
   EXPECT_NEAR(shape.poses.back().orientation.w, 1.0, 1e-15);
+}
+
+TEST(SpatialReconstruction, MatchesPredictionAcrossTheFrozenGrid)
+{
+  const FrozenSpatialReconstructor model(FBG_SPATIAL_MODEL_FILE);
+  FrozenSpatialReconstructor::SensorValues kappa_x;
+  FrozenSpatialReconstructor::SensorValues kappa_y;
+  for (int i = 0; i < static_cast<int>(kappa_x.size()); ++i) {
+    kappa_x[i] = (3 * (i % 5) - 5) / 10000.0 + (i - 8) / 20000.0;
+    kappa_y[i] = (2 * (i % 7) - 6) / 8000.0;
+  }
+  const auto shape = model.reconstruct(kappa_x, kappa_y, "needle");
+  ASSERT_EQ(shape.poses.size(), 106U);
+  EXPECT_EQ(shape.header.frame_id, "needle");
+  std::ifstream reference(FBG_SPATIAL_REFERENCE_FILE);
+  ASSERT_TRUE(reference.is_open());
+  for (std::size_t i = 0; i < shape.poses.size(); ++i) {
+    SCOPED_TRACE(i);
+    double x, y, z;
+    ASSERT_TRUE(reference >> x >> y >> z);
+    const auto & pose = shape.poses[i];
+    EXPECT_NEAR(pose.position.x, x, 1e-9);
+    EXPECT_NEAR(pose.position.y, y, 1e-9);
+    EXPECT_NEAR(pose.position.z, z, 1e-9);
+    const auto & q = pose.orientation;
+    EXPECT_NEAR(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w, 1.0, 1e-12);
+  }
+  double extra;
+  EXPECT_FALSE(reference >> extra);
+}
+
+TEST(SpatialReconstruction, RequiresMatchingGeometryAndPreservesLiveBendDirection)
+{
+  const FrozenSpatialReconstructor model(FBG_SPATIAL_MODEL_FILE);
+  std::vector<double> positions(18);
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    positions[i] = 11.592254970012 + 10.0 * i;
+  }
+  constexpr double length = 196.391633064447;
+  EXPECT_TRUE(model.matches_geometry(3, positions, length));
+  EXPECT_FALSE(model.matches_geometry(9, positions, length));
+  EXPECT_FALSE(model.matches_geometry(3, positions, length + 0.1));
+  positions.pop_back();
+  EXPECT_FALSE(model.matches_geometry(3, positions, length));
+
+  FrozenSpatialReconstructor::SensorValues kappa_x {};
+  FrozenSpatialReconstructor::SensorValues kappa_y {};
+  const auto straight = model.reconstruct(kappa_x, kappa_y, "needle");
+  ASSERT_EQ(straight.poses.size(), 106U);
+  EXPECT_NEAR(straight.poses.back().position.z, length, 1e-10);
+  kappa_x.fill(0.002);
+  const auto bent = model.reconstruct(kappa_x, kappa_y, "needle");
+  ASSERT_EQ(bent.poses.size(), 106U);
+  EXPECT_NEAR(bent.poses.back().position.x, 0.0, 1e-9);
+  EXPECT_NEAR(bent.poses.back().position.y, -(1.0 - std::cos(0.002 * length)) / 0.002, 1e-9);
+  EXPECT_NEAR(bent.poses.back().position.z, std::sin(0.002 * length) / 0.002, 1e-9);
 }
 
 TEST(Parser, VariableLengthCurvature)

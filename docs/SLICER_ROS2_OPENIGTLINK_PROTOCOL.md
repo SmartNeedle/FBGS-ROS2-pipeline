@@ -2,6 +2,8 @@
 
 Use ROS 2 Humble on Linux. Run commands from the repository root unless stated.
 Both real and simulated operation use the same calibration and processing nodes.
+See [Spatial Shape Comparison](SPATIAL_SHAPE_COMPARISON.md) for the optional
+106-pose output and its Slicer preview.
 
 ## 1. Synchronize and build
 

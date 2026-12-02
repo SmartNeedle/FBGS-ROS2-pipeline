@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(ament_cmake REQUIRED)
 find_package(fbg_shape_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(Boost REQUIRED COMPONENTS system)
 
@@ -44,6 +45,7 @@ target_link_libraries(curvature_processor_node fbg_shape_pipeline_core)
 ament_target_dependencies(curvature_processor_node
   fbg_shape_msgs
   geometry_msgs
+  rcl_interfaces
   rclcpp
 )
 
@@ -65,6 +67,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_core test/test_core.cpp)
   target_link_libraries(test_core fbg_shape_pipeline_core)
   ament_target_dependencies(test_core geometry_msgs)
+  target_compile_definitions(test_core PRIVATE
+    FBG_SPATIAL_MODEL_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/prostate_spatial_v5.txt"
+    FBG_SPATIAL_REFERENCE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/test/data/prostate_spatial_v5_reference.txt")
   ament_add_gtest(test_tcp test/test_tcp.cpp TIMEOUT 20)
   target_link_libraries(test_tcp fbg_shape_pipeline_core Boost::system)
 endif()
