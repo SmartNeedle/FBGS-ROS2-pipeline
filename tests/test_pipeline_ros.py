@@ -22,9 +22,16 @@ except ImportError:
     HAS_ROS = False
 
 
+def _build_cache(repo_root):
+    return Path.home() / ".cache" / "fbg_colcon" / f"{repo_root.name}_jazzy"
+
+
 def _test_environment(repo_root):
     env = os.environ.copy()
+    build = Path(env.get("FBG_OPENIGTL_DIR", _build_cache(repo_root) / "OpenIGTLink-build"))
     library_dirs = [
+        build / "bin",
+        build / "lib",
         repo_root / "OpenIGTLink-build" / "bin",
         repo_root / "OpenIGTLink-build" / "lib",
     ]
@@ -86,14 +93,13 @@ class Source:
 
 @unittest.skipUnless(HAS_ROS and os.name == "posix", "requires Linux ROS 2 workspace")
 class PipelineTests(unittest.TestCase):
-    def test_full_frame_input_launcher(self):
+    def test_full_frame_input_with_legacy_and_spatial_comparison(self):
         source = Source()
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             igtl_port = reservation.getsockname()[1]
         repo_root = Path(__file__).resolve().parents[1]
-        install_setup = (Path.home() / ".cache" / "fbg_colcon" /
-                         f"{repo_root.name}_slicer" / "install" / "setup.bash")
+        install_setup = _build_cache(repo_root) / "install" / "setup.bash"
         rclpy.init()
         node = Node("full_frame_input_observer")
         shapes = []
@@ -105,7 +111,7 @@ class PipelineTests(unittest.TestCase):
             ["bash", str(repo_root / "scripts" / "launch_interrogator_to_slicer_stack.sh"),
              "--install-setup", str(install_setup), "--tcp-host", "127.0.0.1",
              "--tcp-port", str(source.port), "--bridge-port", str(igtl_port),
-             "--full-frame-input", "--spatial-shape"],
+             "--full-frame-input", "--reconstruction-mode", "legacy", "--spatial-shape"],
             cwd=repo_root, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             env=_test_environment(repo_root),
         )
@@ -168,7 +174,7 @@ class PipelineTests(unittest.TestCase):
             while not shapes and time.monotonic() < deadline:
                 pump(0.1)
             self.assertTrue(shapes, "No reconstructed shapes")
-            self.assertEqual(len(shapes[-1].poses), 19)
+            self.assertEqual(len(shapes[-1].poses), 106)
             connect_deadline = time.monotonic() + 20
             while connection is None and process.poll() is None and time.monotonic() < connect_deadline:
                 try:
@@ -227,8 +233,8 @@ class PipelineTests(unittest.TestCase):
             self.assertGreaterEqual(rate, 90.0, "Transport is below the 100 Hz target tolerance")
             self.assertLessEqual(rate, 110.0, "Unexpected duplicate transport output")
             self.assertEqual(points[-1][1], b"NeedleShape")
-            self.assertEqual(len(points[-1][2]), 19*136)
-            xyz = struct.unpack_from(">fff", points[-1][2], 18*136+100)
+            self.assertEqual(len(points[-1][2]), 106*136)
+            xyz = struct.unpack_from(">fff", points[-1][2], 105*136+100)
             self.assertTrue(all(math.isfinite(value) for value in xyz))
 
             result = subprocess.run(

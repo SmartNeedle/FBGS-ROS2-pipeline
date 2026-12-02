@@ -3,18 +3,19 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Install Linux dependencies for the full interrogator-to-Slicer ROS stack.
+Install build and runtime dependencies for the Linux ROS 2 stack.
 
 Usage:
   bash ./install_linux_dependencies.sh [--ros-distro <name>] [--skip-rosdep-init]
 
 Options:
-  --ros-distro <name>   ROS 2 distro to target (e.g. humble, jazzy).
-                        If omitted, the script auto-detects from /opt/ros,
-                        preferring jazzy then humble when both exist.
-  --skip-rosdep-init    Skip `sudo rosdep init` / `rosdep update`.
-                        Useful when rosdep is already initialized.
+  --ros-distro <name>   ROS 2 distribution (default: jazzy).
+  --skip-rosdep-init    Skip optional rosdep setup.
   -h, --help            Show this help text.
+
+Configure the ROS apt repository before using the system installation.
+If FBG_ROS_SETUP names an existing ROS setup file, install only Ubuntu
+dependencies and use the ROS packages provided by that underlay.
 USAGE
 }
 
@@ -48,62 +49,50 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -n "$ROS_DISTRO_ARG" ]]; then
-  ROS_DISTRO="$ROS_DISTRO_ARG"
-else
-  if [[ -d /opt/ros/jazzy ]]; then
-    ROS_DISTRO="jazzy"
-  elif [[ -d /opt/ros/humble ]]; then
-    ROS_DISTRO="humble"
-  elif [[ -n "${ROS_DISTRO:-}" ]]; then
-    ROS_DISTRO="$ROS_DISTRO"
-  else
-    echo "Could not auto-detect ROS 2 distro. Re-run with --ros-distro <name>." >&2
+TARGET_DISTRO="${ROS_DISTRO_ARG:-jazzy}"
+APT=(apt-get)
+AS_ROOT=()
+if [[ "$EUID" -ne 0 ]]; then
+  APT=(sudo apt-get)
+  AS_ROOT=(sudo)
+fi
+
+PACKAGES=(build-essential cmake git python3 python3-colcon-common-extensions
+          libboost-system-dev netcat-openbsd)
+if [[ "$TARGET_DISTRO" == "jazzy" ]]; then
+  PACKAGES+=(liblttng-ust1t64 libspdlog1.12)
+fi
+
+if [[ -n "${FBG_ROS_SETUP:-}" ]]; then
+  if [[ ! -r "$FBG_ROS_SETUP" ]]; then
+    echo "Cannot read the ROS setup file: $FBG_ROS_SETUP" >&2
     exit 1
+  fi
+  echo "Using the existing ROS underlay at $FBG_ROS_SETUP."
+  SKIP_ROSDEP_INIT=1
+else
+  ROS_PREFIX="ros-${TARGET_DISTRO}"
+  PACKAGES+=(
+    "$ROS_PREFIX-ros-base"
+    "$ROS_PREFIX-ament-cmake-gtest"
+    "$ROS_PREFIX-ament-lint-auto"
+    "$ROS_PREFIX-ament-lint-common"
+    "$ROS_PREFIX-rosidl-default-generators"
+    "$ROS_PREFIX-tf2-ros"
+  )
+  if [[ "$SKIP_ROSDEP_INIT" -eq 0 ]]; then
+    PACKAGES+=(python3-rosdep)
   fi
 fi
 
-echo "Using ROS 2 distro: $ROS_DISTRO"
-
-echo "[1/4] Installing apt dependencies..."
-sudo apt update
-sudo apt install -y \
-  build-essential cmake git \
-  python3 python3-pip \
-  python3-colcon-common-extensions \
-  python3-rosdep python3-vcstool \
-  libboost-system-dev \
-  "ros-${ROS_DISTRO}-ros-base" \
-  "ros-${ROS_DISTRO}-ament-cmake" \
-  "ros-${ROS_DISTRO}-rclcpp" \
-  "ros-${ROS_DISTRO}-std-msgs" \
-  "ros-${ROS_DISTRO}-geometry-msgs" \
-  "ros-${ROS_DISTRO}-sensor-msgs" \
-  "ros-${ROS_DISTRO}-builtin-interfaces" \
-  "ros-${ROS_DISTRO}-rosidl-default-generators" \
-  "ros-${ROS_DISTRO}-rosidl-default-runtime" \
-  "ros-${ROS_DISTRO}-launch" \
-  "ros-${ROS_DISTRO}-launch-ros" \
-  "ros-${ROS_DISTRO}-ament-index-python" \
-  "ros-${ROS_DISTRO}-rclpy"
-sudo apt install -y "ros-${ROS_DISTRO}-tf2-ros" "ros-${ROS_DISTRO}-ament-cmake-gtest"
+"${APT[@]}" update
+"${APT[@]}" install -y "${PACKAGES[@]}"
 
 if [[ "$SKIP_ROSDEP_INIT" -eq 0 ]]; then
-  echo "[2/4] Initializing rosdep (idempotent)..."
   if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
-    sudo rosdep init
+    "${AS_ROOT[@]}" rosdep init
   fi
 
   rosdep update
-else
-  echo "[2/4] Skipping rosdep init/update by request."
 fi
-
-echo "[3/4] Dependency installation complete."
-
-echo "[4/4] Next steps for collaborators:"
-cat <<NEXT
-  Follow docs/SLICER_ROS2_OPENIGTLINK_PROTOCOL.md from the repository root.
-  Build OpenIGTLink, then run:
-    bash scripts/build_cpp_ros2_stack.sh --ros-distro ${ROS_DISTRO} --openigtlink-dir "\$PWD/OpenIGTLink-build"
-NEXT
+echo "Dependency installation complete."

@@ -1,5 +1,10 @@
 # Pipeline Audit (2026-09-24)
 
+This audit records the configuration and validation at the time of testing.
+See the [current setup protocol](SLICER_ROS2_OPENIGTLINK_PROTOCOL.md) for
+Ubuntu 24.04 and Jazzy and [reconstruction modes](SPATIAL_SHAPE_COMPARISON.md)
+for the current default.
+
 Scope: all project-owned tracked source, configuration, launch/build scripts,
 messages, documentation, and tools; top-level generated/backup directories;
 external dependency inventory and the active bridge/interface/Slicer contracts.

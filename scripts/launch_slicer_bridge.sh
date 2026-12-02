@@ -77,10 +77,19 @@ fi
 
 unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export LD_LIBRARY_PATH="$ROOT/OpenIGTLink-build/bin:$ROOT/OpenIGTLink-build/lib:${LD_LIBRARY_PATH:-}"
+OPENIGTL_BUILD="${FBG_OPENIGTL_DIR:-$(dirname "$(dirname "$INSTALL_SETUP")")/OpenIGTLink-build}"
+if [[ ! -d "$OPENIGTL_BUILD" && -z "${FBG_OPENIGTL_DIR:-}" ]]; then
+  OPENIGTL_BUILD="$ROOT/OpenIGTLink-build"
+fi
+export LD_LIBRARY_PATH="$OPENIGTL_BUILD/bin:$OPENIGTL_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 set +u
-source "$INSTALL_SETUP"
+if [[ -n "${FBG_ROS_SETUP:-}" ]]; then
+  source "$FBG_ROS_SETUP"
+  source "$(dirname "$INSTALL_SETUP")/local_setup.bash"
+else
+  source "$INSTALL_SETUP"
+fi
 set -u
 
 ros2 launch ros2_smartneedle_adapter slicer_bridge.launch.py \

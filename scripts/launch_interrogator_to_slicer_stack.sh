@@ -16,7 +16,8 @@ Options:
   --bridge-ip <value>     OpenIGTLink IP/host for client mode (default: 127.0.0.1).
   --bridge-mode <value>   OpenIGTLink mode: server or client (default: server).
   --full-frame-input      Use the full raw ROS topic for processing (comparison mode).
-  --spatial-shape         Publish the frozen Prostate comparison shape.
+  --reconstruction-mode   Primary reconstruction: spatial (default) or legacy.
+  --spatial-shape         Also publish the dense shape on /needle/state/spatial_shape.
   --bridge-input-topic    PoseArray topic to forward to Slicer (default: /needle/state/current_shape).
   -h, --help              Show this help text.
 USAGE
@@ -32,6 +33,7 @@ COMPACT_TOPIC="/needle/fbg_sensor_frame"
 COMPACT_ENABLED="true"
 SENSOR_INPUT_TOPIC="/needle/fbg_sensor_frame"
 ENABLE_SPATIAL_SHAPE="false"
+RECONSTRUCTION_MODE="spatial"
 BRIDGE_INPUT_TOPIC="/needle/state/current_shape"
 
 while [[ $# -gt 0 ]]; do
@@ -75,6 +77,11 @@ while [[ $# -gt 0 ]]; do
       ENABLE_SPATIAL_SHAPE="true"
       shift
       ;;
+    --reconstruction-mode)
+      [[ $# -ge 2 ]] || { echo "Error: --reconstruction-mode requires a value." >&2; usage; exit 1; }
+      RECONSTRUCTION_MODE="$2"
+      shift 2
+      ;;
     --bridge-input-topic)
       [[ $# -ge 2 ]] || { echo "Error: --bridge-input-topic requires a value." >&2; usage; exit 1; }
       BRIDGE_INPUT_TOPIC="$2"
@@ -107,10 +114,19 @@ fi
 unset AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export FBG_NEEDLE_CONFIG_FILE="${FBG_NEEDLE_CONFIG_FILE:-$ROOT/ros2_fbg_shape_pipeline_cpp/fbg_shape_pipeline_cpp/config/needle_config.txt}"
-export LD_LIBRARY_PATH="$ROOT/OpenIGTLink-build/bin:$ROOT/OpenIGTLink-build/lib:${LD_LIBRARY_PATH:-}"
+OPENIGTL_BUILD="${FBG_OPENIGTL_DIR:-$(dirname "$(dirname "$INSTALL_SETUP")")/OpenIGTLink-build}"
+if [[ ! -d "$OPENIGTL_BUILD" && -z "${FBG_OPENIGTL_DIR:-}" ]]; then
+  OPENIGTL_BUILD="$ROOT/OpenIGTLink-build"
+fi
+export LD_LIBRARY_PATH="$OPENIGTL_BUILD/bin:$OPENIGTL_BUILD/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 set +u
-source "$INSTALL_SETUP"
+if [[ -n "${FBG_ROS_SETUP:-}" ]]; then
+  source "$FBG_ROS_SETUP"
+  source "$(dirname "$INSTALL_SETUP")/local_setup.bash"
+else
+  source "$INSTALL_SETUP"
+fi
 set -u
 
 ros2 launch ros2_smartneedle_adapter full_pipeline.launch.py \
@@ -122,5 +138,6 @@ ros2 launch ros2_smartneedle_adapter full_pipeline.launch.py \
   compact_topic:="$COMPACT_TOPIC" \
   compact_enabled:="$COMPACT_ENABLED" \
   sensor_input_topic:="$SENSOR_INPUT_TOPIC" \
+  reconstruction_mode:="$RECONSTRUCTION_MODE" \
   enable_spatial_shape:="$ENABLE_SPATIAL_SHAPE" \
   bridge_input_topic:="$BRIDGE_INPUT_TOPIC"

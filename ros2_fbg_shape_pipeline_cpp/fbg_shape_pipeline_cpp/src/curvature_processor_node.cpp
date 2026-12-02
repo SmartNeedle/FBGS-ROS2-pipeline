@@ -7,6 +7,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
@@ -140,11 +141,17 @@ public:
 
     rcl_interfaces::msg::ParameterDescriptor startup_parameter;
     startup_parameter.read_only = true;
-    const bool enable_spatial_shape = declare_parameter<bool>(
+    const auto reconstruction_mode = declare_parameter<std::string>(
+      "reconstruction_mode", "spatial", startup_parameter);
+    if (reconstruction_mode != "spatial" && reconstruction_mode != "legacy") {
+      throw std::invalid_argument("reconstruction_mode must be spatial or legacy.");
+    }
+    use_spatial_shape_ = reconstruction_mode == "spatial";
+    const bool publish_spatial_comparison = declare_parameter<bool>(
       "enable_spatial_shape", false, startup_parameter);
     const auto spatial_model_file = declare_parameter<std::string>(
       "spatial_model_file", "", startup_parameter);
-    if (enable_spatial_shape) {
+    if (use_spatial_shape_ || publish_spatial_comparison) {
       spatial_model_ = std::make_unique<FrozenSpatialReconstructor>(spatial_model_file);
       if (!spatial_model_->matches_geometry(
           first_fbg_index_, sensor_arc_lengths_mm_, needle_length_mm_))
@@ -152,6 +159,8 @@ public:
         throw std::invalid_argument(
                 "The frozen Prostate spatial model requires its calibrated geometry and FBG channels 3-20.");
       }
+    }
+    if (publish_spatial_comparison) {
       spatial_shape_publisher_ = create_publisher<geometry_msgs::msg::PoseArray>(
         "/needle/state/spatial_shape", rclcpp::QoS(1));
       RCLCPP_INFO(get_logger(), "Frozen spatial comparison enabled on /needle/state/spatial_shape");
@@ -169,9 +178,10 @@ public:
 
     RCLCPP_INFO(
       get_logger(),
-      "Curvature processor ready. Subscribing to %s and publishing %s",
+      "Curvature processor ready. Subscribing to %s and publishing %s with %s reconstruction",
       input_topic_.c_str(),
-      output_topic_.c_str());
+      shape_output_topic_.c_str(),
+      reconstruction_mode.c_str());
   }
 
 private:
@@ -248,21 +258,15 @@ private:
       static_cast<double>(orientation_sign_[sensor]) * angle + orientation_offset_rad_[sensor]);
   }
 
-  void publish_spatial_shape(
-    const fbg_shape_msgs::msg::FbgFrame & frame,
-    const std::vector<double> & raw_curvature, const std::vector<double> & raw_angle)
+  void fill_spatial_inputs(
+    const std::vector<double> & raw_curvature, const std::vector<double> & raw_angle,
+    FrozenSpatialReconstructor::SensorValues & kappa_x,
+    FrozenSpatialReconstructor::SensorValues & kappa_y) const
   {
-    FrozenSpatialReconstructor::SensorValues kappa_x;
-    FrozenSpatialReconstructor::SensorValues kappa_y;
     for (std::size_t i = 0; i < kappa_x.size(); ++i) {
       const double angle = aligned_angle(raw_angle[i], i);
       kappa_x[i] = raw_curvature[i] * std::cos(angle);
       kappa_y[i] = raw_curvature[i] * std::sin(angle);
-    }
-    auto shape = spatial_model_->reconstruct(kappa_x, kappa_y, shape_frame_id_);
-    if (!shape.poses.empty()) {
-      shape.header.stamp = frame.header.stamp;
-      spatial_shape_publisher_->publish(shape);
     }
   }
 
@@ -295,8 +299,10 @@ private:
         return;
       }
     }
+    FrozenSpatialReconstructor::SensorValues spatial_kappa_x {};
+    FrozenSpatialReconstructor::SensorValues spatial_kappa_y {};
     if (spatial_model_) {
-      publish_spatial_shape(*msg, raw_curvature, raw_angle);
+      fill_spatial_inputs(raw_curvature, raw_angle, spatial_kappa_x, spatial_kappa_y);
     }
     std::vector<double> raw_temperature;
     if (msg->temperature.size() >= required) {
@@ -373,19 +379,35 @@ private:
     publisher_->publish(output);
     const auto started = diagnostics_enabled_ ?
       std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    auto shape = reconstruct_shape(
-      output.arc_lengths, output.kappa_x, output.kappa_y, output.kappa_z,
-      needle_length_mm_, shape_frame_id_);
-    shape.header.stamp = output.header.stamp;
-    shape_publisher_->publish(shape);
-    if (diagnostics_enabled_) {
-      const double elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - started).count();
-      ++shapes_published_;
-      shape_sum_ms_ += elapsed_ms;
-      shape_max_ms_ = std::max(shape_max_ms_, elapsed_ms);
+    geometry_msgs::msg::PoseArray shape;
+    if (spatial_model_) {
+      auto spatial_shape = spatial_model_->reconstruct(
+        spatial_kappa_x, spatial_kappa_y, shape_frame_id_);
+      spatial_shape.header.stamp = output.header.stamp;
+      if (spatial_shape_publisher_ && !spatial_shape.poses.empty()) {
+        spatial_shape_publisher_->publish(spatial_shape);
+      }
+      if (use_spatial_shape_) {
+        shape = std::move(spatial_shape);
+      }
+    }
+    if (!use_spatial_shape_) {
+      shape = reconstruct_shape(
+        output.arc_lengths, output.kappa_x, output.kappa_y, output.kappa_z,
+        needle_length_mm_, shape_frame_id_);
+      shape.header.stamp = output.header.stamp;
+    }
+    if (!shape.poses.empty()) {
+      shape_publisher_->publish(shape);
     }
     if (diagnostics_enabled_) {
+      if (!shape.poses.empty()) {
+        const double elapsed_ms = std::chrono::duration<double, std::milli>(
+          std::chrono::steady_clock::now() - started).count();
+        ++shapes_published_;
+        shape_sum_ms_ += elapsed_ms;
+        shape_max_ms_ = std::max(shape_max_ms_, elapsed_ms);
+      }
       if (published_++ == 0) {
         first_published_line_ = msg->line_number;
       }
@@ -409,6 +431,7 @@ private:
   std::size_t data_average_window_ {1U};
   bool enable_temporal_averaging_ {false};
   std::size_t temporal_average_window_ {1U};
+  bool use_spatial_shape_ {true};
   bool diagnostics_enabled_ {false};
   std::size_t received_ {0};
   std::size_t published_ {0};

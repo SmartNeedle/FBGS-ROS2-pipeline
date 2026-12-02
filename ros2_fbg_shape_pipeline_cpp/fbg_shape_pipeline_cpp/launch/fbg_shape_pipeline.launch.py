@@ -34,6 +34,7 @@ def generate_launch_description():
     if "needle_length_mm" in needle_overrides:
         curvature_overrides["needle_length_mm"] = needle_overrides["needle_length_mm"]
     curvature_overrides["input_topic"] = sensor_input_topic
+    curvature_overrides["reconstruction_mode"] = LaunchConfiguration("reconstruction_mode")
     curvature_overrides["enable_spatial_shape"] = ParameterValue(
         LaunchConfiguration("enable_spatial_shape"), value_type=bool)
     curvature_overrides["spatial_model_file"] = os.path.join(
@@ -45,6 +46,8 @@ def generate_launch_description():
         DeclareLaunchArgument("compact_topic", default_value="/needle/fbg_sensor_frame"),
         DeclareLaunchArgument("compact_enabled", default_value="true"),
         DeclareLaunchArgument("sensor_input_topic", default_value="/needle/fbg_sensor_frame"),
+        DeclareLaunchArgument("reconstruction_mode", default_value="spatial",
+                              choices=["spatial", "legacy"]),
         DeclareLaunchArgument("enable_spatial_shape", default_value="false"),
         Node(
             package="fbg_shape_pipeline_cpp",

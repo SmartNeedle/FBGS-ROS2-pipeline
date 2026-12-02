@@ -10,8 +10,8 @@ Usage:
 
 Options:
   --openigtlink-dir <path>  CMake directory containing OpenIGTLinkConfig.cmake.
-  --ros-distro <name>       ROS 2 distro to source from /opt/ros/<name>.
-                            If omitted, auto-detects jazzy/humble or uses $ROS_DISTRO.
+  --ros-distro <name>       ROS 2 distribution (default: jazzy).
+                            Set FBG_ROS_SETUP for a setup file outside /opt/ros.
   --workspace <path>        Repository/workspace root to build (default: current directory).
   --no-clean                Keep existing build/install/log folders.
   -h, --help                Show this help text.
@@ -62,21 +62,17 @@ if [[ -z "$OPENIGTL_DIR" ]]; then
   exit 1
 fi
 
-if [[ -n "$ROS_DISTRO_ARG" ]]; then
-  ROS_DISTRO="$ROS_DISTRO_ARG"
-elif [[ -d /opt/ros/jazzy ]]; then
-  ROS_DISTRO="jazzy"
-elif [[ -d /opt/ros/humble ]]; then
-  ROS_DISTRO="humble"
-elif [[ -n "${ROS_DISTRO:-}" ]]; then
-  ROS_DISTRO="$ROS_DISTRO"
-else
-  echo "Could not auto-detect ROS 2 distro. Re-run with --ros-distro <name>." >&2
+TARGET_DISTRO="${ROS_DISTRO_ARG:-jazzy}"
+ROS_SETUP="${FBG_ROS_SETUP:-/opt/ros/${TARGET_DISTRO}/setup.bash}"
+if [[ ! -r "$ROS_SETUP" ]]; then
+  echo "Cannot read $ROS_SETUP. Set FBG_ROS_SETUP to the ROS underlay setup file." >&2
   exit 1
 fi
-
-if [[ ! -f "/opt/ros/${ROS_DISTRO}/setup.bash" ]]; then
-  echo "Missing /opt/ros/${ROS_DISTRO}/setup.bash. Install ROS first." >&2
+set +u
+source "$ROS_SETUP"
+set -u
+if [[ "${ROS_DISTRO:-}" != "$TARGET_DISTRO" ]]; then
+  echo "Expected ROS 2 $TARGET_DISTRO after sourcing $ROS_SETUP." >&2
   exit 1
 fi
 
@@ -97,7 +93,7 @@ if [[ ! -f "$ADAPTER_DIR/package.xml" ]]; then
 fi
 
 WORKSPACE_NAME="$(basename "$WORKSPACE_DIR")"
-CACHE_ROOT="${HOME}/.cache/fbg_colcon/${WORKSPACE_NAME}_slicer"
+CACHE_ROOT="${HOME}/.cache/fbg_colcon/${WORKSPACE_NAME}_${TARGET_DISTRO}"
 BUILD_BASE="${CACHE_ROOT}/build"
 INSTALL_BASE="${CACHE_ROOT}/install"
 LOG_BASE="${CACHE_ROOT}/log"
@@ -107,10 +103,6 @@ if [[ "$NO_CLEAN" -eq 0 ]]; then
 fi
 
 mkdir -p "$BUILD_BASE" "$INSTALL_BASE" "$LOG_BASE"
-
-set +u
-source "/opt/ros/${ROS_DISTRO}/setup.bash"
-set -u
 
 echo "Using ROS 2 distro: ${ROS_DISTRO}"
 echo "Workspace: ${WORKSPACE_DIR}"
@@ -128,4 +120,4 @@ colcon --log-base "$LOG_BASE" build \
     "-DCMAKE_PROJECT_ros2_igtl_bridge_INCLUDE=${WORKSPACE_DIR}/scripts/cmake/bridge_install_compat.cmake"
 
 echo "Build complete. Source with:"
-echo "  source ${INSTALL_BASE}/setup.bash"
+printf '  source %q\n  source %q\n' "$ROS_SETUP" "$INSTALL_BASE/local_setup.bash"

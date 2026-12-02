@@ -1,63 +1,57 @@
-# Linux to Slicer Protocol
+# Ubuntu 24.04 and 3D Slicer Protocol
 
-Use ROS 2 Humble on Linux. Run commands from the repository root unless stated.
-Both real and simulated operation use the same calibration and processing nodes.
-See [Spatial Shape Comparison](SPATIAL_SHAPE_COMPARISON.md) for the optional
-106-pose output and its Slicer preview.
+The ROS stack runs on Ubuntu 24.04 with ROS 2 Jazzy. Run shell commands from
+the repository root.
 
-## 1. Synchronize and build
+## 1. Install and build
+
+For a system install, configure the ROS package repository using the
+[Jazzy Ubuntu guide](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html).
+For an existing Jazzy underlay outside `/opt/ros`, set this variable in the
+build terminal, using its actual setup file:
 
 ```bash
-cd ~/Documents/FBGS-ROS2-pipeline
-git status --short
-git pull --ff-only
+export FBG_ROS_SETUP="/absolute/path/to/jazzy/setup.bash"
+```
+
+Initialize the pinned submodules and install the dependencies. The script
+installs the ROS packages when using the system install and Ubuntu libraries
+only when `FBG_ROS_SETUP` is set. A custom underlay must supply ROS Base,
+`rosidl_default_generators`, `tf2_ros`, and `ament_cmake_gtest`.
+
+```bash
 bash scripts/init_dependencies.sh
-source /opt/ros/humble/setup.bash
-bash ros2_fbg_shape_pipeline_cpp/scripts/install_linux_dependencies.sh --ros-distro humble
-```
+bash ros2_fbg_shape_pipeline_cpp/scripts/install_linux_dependencies.sh --skip-rosdep-init
 
-If git status reports local source edits, preserve and reconcile them before
-pulling. Never copy Windows build artifacts to Linux.
-
-On the first migration from the old vendored dependency layout, remove the
-generated OpenIGTLink-build directory (its CMake cache points to the old source).
-This directory must contain build outputs only. Then build:
-
-```bash
-# One-time migration cleanup; run from the repository root.
-rm -rf -- ./OpenIGTLink-build
-cmake -S "external dependencies/OpenIGTLink" -B OpenIGTLink-build \
+cache="$HOME/.cache/fbg_colcon/$(basename "$PWD")_jazzy"
+cmake -S "external dependencies/OpenIGTLink" -B "$cache/OpenIGTLink-build" \
   -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
-cmake --build OpenIGTLink-build -j"$(nproc)"
-bash scripts/build_cpp_ros2_stack.sh --ros-distro humble \
-  --openigtlink-dir "$PWD/OpenIGTLink-build"
-source "$HOME/.cache/fbg_colcon/$(basename "$PWD")_slicer/install/setup.bash"
-export LD_LIBRARY_PATH="$PWD/OpenIGTLink-build/bin:$PWD/OpenIGTLink-build/lib:${LD_LIBRARY_PATH:-}"
-ros2 pkg executables ros2_smartneedle_adapter
+cmake --build "$cache/OpenIGTLink-build" -j"$(nproc)"
+bash scripts/build_cpp_ros2_stack.sh --openigtlink-dir "$cache/OpenIGTLink-build"
 ```
 
-The executable list must include smartneedle_igtl_100hz. The build contains four
-packages: fbg_shape_msgs, fbg_shape_pipeline_cpp, ros2_igtl_bridge, and
-ros2_smartneedle_adapter. The collaborator interface remains a source reference.
+The four packages are `fbg_shape_msgs`, `fbg_shape_pipeline_cpp`,
+`ros2_igtl_bridge`, and `ros2_smartneedle_adapter`. To update an existing
+checkout, run `git pull --ff-only` and the dependency initialization script
+again. A build in the same Jazzy cache can use `--no-clean`. Reuse the existing
+OpenIGTLink build if it contains `OpenIGTLinkConfig.cmake` and the upstream
+revision and toolchain have stayed the same.
 
-Before manual testing, run the automated checks in this sourced terminal.
-The Python integration test launches and stops its own complete stack; do not
-start the manual pipeline yet. Use a separate ROS domain to avoid other nodes:
+For commands that call `ros2` directly, source the underlay and the overlay
+in each terminal. Set `FBG_ROS_SETUP` again in new terminals if using a custom
+underlay.
 
 ```bash
-ROS_DOMAIN_ID=99 python3 -m unittest discover -s tests -v
-CACHE="$HOME/.cache/fbg_colcon/$(basename "$PWD")_slicer"
-colcon test --base-paths ros2_fbg_shape_pipeline_cpp \
-  --build-base "$CACHE/build" --install-base "$CACHE/install" --merge-install \
-  --packages-select fbg_shape_pipeline_cpp
-colcon test-result --test-result-base "$CACHE/build" --verbose
+cache="$HOME/.cache/fbg_colcon/$(basename "$PWD")_jazzy"
+source "${FBG_ROS_SETUP:-/opt/ros/jazzy/setup.bash}"
+source "$cache/install/local_setup.bash"
+export LD_LIBRARY_PATH="$cache/OpenIGTLink-build/bin:$cache/OpenIGTLink-build/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-Expect no failures and no skipped Python tests on a built Linux workspace.
-The checks include wire-level OpenIGTLink output, live source switching between
-two synthetic TCP servers, error/stale suppression, recovery, and SE(3).
+For automated validation see the
+[test protocol](../ros2_fbg_shape_pipeline_cpp/docs/TEST_PROTOCOL.md).
 
-## 2. Start simulated input
+## 2. Run simulated input
 
 Terminal 1:
 
@@ -66,147 +60,112 @@ python3 ros2_fbg_shape_pipeline_cpp/tools/mock_fbg_stream_server.py \
   --host 127.0.0.1 --port 50012 --rate-hz 100
 ```
 
-The simulator reads the current needle_config.txt and derives 20 incoming
-values. To select another sensor, pass --needle-config PATH and use the same
-path as FBG_NEEDLE_CONFIG_FILE in the pipeline terminal. Temperature, spectra,
-and packet shape contain synthetic values; only curvature and angle drive
-reconstruction. The synthetic frame matches the field order and dimensions of
-one locally inspected ShapeCore capture: 20 sensor values, a 192x3 packet-shape
-array, and four spectra cores with 512 spectrum samples and 20 peaks each.
-At 20 sensor values this is 15,767 bytes per TCP frame including the length
-prefix. No captured packet contents are included in the repository. This
-matches one observed packet size, not the real stream's jitter, size variation,
-or error frequency; compare rates with live interrogator diagnostics too.
-
 Terminal 2:
 
-Open a fresh terminal and return to ~/Documents/FBGS-ROS2-pipeline before running:
-
 ```bash
+cache="$HOME/.cache/fbg_colcon/$(basename "$PWD")_jazzy"
 bash scripts/launch_interrogator_to_slicer_stack.sh \
-  --install-setup "$HOME/.cache/fbg_colcon/$(basename "$PWD")_slicer/install/setup.bash" \
-  --tcp-host 127.0.0.1 --tcp-port 50012
+  --install-setup "$cache/install/setup.bash" --tcp-host 127.0.0.1 --tcp-port 50012
 ```
 
-The helper uses the source-tree calibration unless FBG_NEEDLE_CONFIG_FILE is
-already set. It also sets the library search path. Waiting for an IGTL connection
-is normal until Slicer starts its connector.
-The curvature processor publishes both the curvature topic and the reconstructed
-shape topic in one callback.
-The receiver also publishes a compact /needle/fbg_sensor_frame for processing
-before publishing the complete /needle/fbg_frame for inspection. The compact
-message has the same header, error, line number, source timestamp, curvature,
-angle, and temperature, with empty packet shape and spectra fields. Add
---full-frame-input to process the complete raw message instead; this disables
-the compact topic and allows a direct rate/latency comparison.
+The receiver connects to the simulator. The OpenIGTLink server waits for the
+Slicer client on port 18944. For a nonstandard OpenIGTLink build directory,
+set `FBG_OPENIGTL_DIR` before launching. To process the full raw ROS frame
+instead of the compact frame, add `--full-frame-input`.
+
+The simulator derives the sensor count from `needle_config.txt`. If selecting
+another probe, pass `--needle-config PATH` to the simulator and set
+`FBG_NEEDLE_CONFIG_FILE` to the same file for the pipeline. The default frozen
+spatial profile requires the supplied Prostate geometry and channels 3 through 20.
+Other probe geometries can use `--reconstruction-mode legacy`.
+
+The 20-value synthetic TCP packet matches the array dimensions and size
+(15,767 bytes) of an observed ShapeCore packet. Spectra, temperature, and packet
+shape values are synthetic. Reconstruction uses the curvature and angle fields.
 
 ## 3. Configure Slicer
 
-1. Install SlicerOpenIGTLink (which provides OpenIGTLinkIF) and CurveMaker.
-2. Add the absolute path to external dependencies/SmartNeedleIGTL-3DSlicer/SmartNeedle
-   in Settings -> Modules -> Additional module paths, and restart Slicer.
-3. Open SmartNeedle and select/create its connector. The external module initializes
-   a newly selected connector to localhost:18944.
-4. In OpenIGTLinkIF verify Client, host 127.0.0.1 for Slicer on the Linux machine
-   (otherwise the Linux machine's IP), and port 18944. Set these AFTER first
-   selecting the connector in SmartNeedle so defaults do not overwrite them.
-5. Start the connector and press Start in SmartNeedle. Confirm NeedleShape and
-   NeedleShapeHeader appear and the connector is ON.
+1. Install 3D Slicer, SlicerOpenIGTLink (provides OpenIGTLinkIF), and CurveMaker.
+2. In **Application Settings**, open **Modules** and add the
+   absolute path ending in `external dependencies/SmartNeedleIGTL-3DSlicer/SmartNeedle`,
+   under **Additional module paths**, then restart Slicer.
+3. Open **SmartNeedle** and select or create its connector.
+4. Open **OpenIGTLinkIF** and configure that connector as a **Client** at
+   `127.0.0.1:18944` for Slicer running on the ROS host. Use the ROS host's IP
+   for a remote Slicer client.
+5. Start the connector and start the SmartNeedle display. Confirm the connector
+   is **ON**, the needle moves, and the point count is **106**.
 
-The module path must end in SmartNeedle, the directory containing SmartNeedle.py.
-Remove the old root-level module path to avoid loading a stale copy.
-Coordinates are millimeters, with no extra scale or axis inversion.
+## 4. Check the live streams
 
-## 4. Verify
-
-In another sourced terminal:
+In a third terminal, source the ROS environment from section 1. Count the points:
 
 ```bash
-cd ~/Documents/FBGS-ROS2-pipeline
-source /opt/ros/humble/setup.bash
-source "$HOME/.cache/fbg_colcon/$(basename "$PWD")_slicer/install/setup.bash"
-ros2 topic echo /needle/state/current_shape --once
-ros2 topic hz /needle/fbg_frame
-# Stop each hz command with Ctrl-C before starting the next.
-ros2 topic hz /needle/state/curvatures
-ros2 topic hz /needle/state/current_shape
-ros2 topic hz /IGTL_POINT_OUT
-python3 ros2_fbg_shape_pipeline_cpp/tools/latency_probe.py
+ros2 topic echo /needle/state/current_shape --once --full-length --timeout 10 \
+  | grep -Ec '^[[:space:]]*-[[:space:]]+position:'
 ```
 
-Expect 19 points starting at zero, a changing bent shape, and rates near 100 Hz
-after warmup. Points are the base and segment ends, not FBG locations.
-The represented arc length is 196.391633 mm; endpoint distance and
-the polyline chord length need not equal arc length. Curvature stays below
-0.004 1/mm. Slicer need not redraw at the ROS publishing rate.
-
-Stop the simulator: after 0.5 seconds without valid shapes, the adapter logs
-stale input and stops publishing. Slicer keeps its last geometry. Restart the
-simulator: acquisition and adapter publication should resume automatically.
-Verify Ctrl-C stops the receiver even while the sender is idle.
-
-## 5. Real input and live switching
-
-Start the Windows interrogator TCP sender and identify the current IPv4
-address of its Ethernet interface with `ipconfig`. A previously tested direct
-link used Windows `10.100.51.10/24` and Linux `10.100.51.11/24`, with no
-gateway; these are examples, so verify the addresses on the machines before use.
-On Linux, confirm the route and TCP port:
+Expect `106` in spatial mode or `19` in legacy mode. Run the rate checks one
+at a time. Observe each for about 10 seconds and press **Ctrl+C** to stop it.
 
 ```bash
-ip -br -4 addr
-ip route get <INTERROGATOR_IP>
-nc -vz -w 3 <INTERROGATOR_IP> 50012
+ros2 topic hz /needle/fbg_frame --window 500
+ros2 topic hz /needle/state/current_shape --window 500
+ros2 topic hz /IGTL_POINT_OUT --window 500
 ```
 
-The final command must succeed before starting/switching to the real source.
-ShapeCore must be listening on TCP 50012. If Windows Firewall blocks the
-connection, use an elevated PowerShell and scope the inbound rule to the Linux
-Ethernet address (replace it if your network differs):
+The simulated input, reconstruction, and adapter target 100 Hz. The measured
+rates depend on scheduling, transport, display load, and the monitoring
+subscriber. An adapter output can repeat the latest valid shape. It stops
+publishing after 0.5 seconds without a valid new shape; Slicer may retain its
+last geometry. Restarting the simulator resumes streaming.
 
-```powershell
-New-NetFirewallRule -DisplayName "FBG TCP from Linux" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 50012 -RemoteAddress 10.100.51.11 -Profile Any
-```
+Run `python3 ros2_fbg_shape_pipeline_cpp/tools/latency_probe.py` to measure
+latency from ROS receipt through shape delivery to the probe. This measurement
+excludes interrogator acquisition, OpenIGTLink delivery, and Slicer rendering.
 
-Both sources can remain running. Switch the active receiver without restarting
-ROS nodes, the bridge, or Slicer:
+## 5. Use the interrogator
+
+Start the ShapeCore TCP sender. For a direct Ethernet link, configure both
+machines on the same subnet. Use the actual address from Windows `ipconfig`.
+On Linux, check the route and port. The address below is an example from a
+direct link. Change it for your setup.
 
 ```bash
-# Real sensor: replace with its currently reachable IP
-ros2 param set /tcp_receiver_node tcp_host <INTERROGATOR_IP>
-# Simulated sensor
+interrogator_ip=10.100.51.10
+ip route get "$interrogator_ip"
+nc -vz -w 3 "$interrogator_ip" 50012
+```
+
+If a firewall rule is needed, scope inbound TCP port 50012 on the Windows
+host to the Linux wired address. If the port is reachable and the pipeline is
+running, switch only the receiver source:
+
+```bash
+ros2 param set /tcp_receiver_node tcp_host "$interrogator_ip"
+# Run later to return to simulation.
 ros2 param set /tcp_receiver_node tcp_host 127.0.0.1
 ```
 
-Use the same port on both sources for a one-command switch. tcp_port can also
-change at runtime. Switching may produce a short gap and an immediate geometry
-change; there is no interpolation between sources. Verify frame line numbers,
-topic rates, and motion after each switch. No automatic fallback to simulation
-is performed.
+Keep both sources on the same port for a one-parameter switch. The receiver
+reconnects while the other nodes and Slicer stay running. A brief gap or change
+in geometry can occur. Set `tcp_port` as well if the sources use different ports.
 
-The functional smoke test verified switching real-to-simulated and back while
-ROS and Slicer stayed running. For additional repeatability checks, perform
-several more cycles with the same 20-value sensor calibration for both sources.
-The connector should remain ON and the ROS node processes should remain running.
+## Troubleshooting
 
-Stop the real sender while selected: verify output pauses, then resumes after
-restarting it. Finally stop the pipeline with Ctrl-C while its selected source
-is idle or disconnected; it should exit without an indefinite receiver wait.
-
-## 6. Troubleshooting and collaborators
-
-If the bridge exits with a missing libOpenIGTLink error, inspect:
-
-```bash
-ldd "$HOME/.cache/fbg_colcon/$(basename "$PWD")_slicer/install/lib/ros2_igtl_bridge/igtl_node"
-```
-
-Source the install and export the library path from step 1 in every manual
-launch terminal. If Slicer stays WAIT, check host, port, firewall, and bridge logs.
-If ROS emits no shapes, check calibration validation, incoming array lengths,
-interrogator error codes, and the receiver connection.
-
-Share the GitHub repository URL and this protocol. Collaborators must have read
-access to this repository and all three pinned upstream repositories.
-Use [the test protocol](../ros2_fbg_shape_pipeline_cpp/docs/TEST_PROTOCOL.md) and
-[audit report](AUDIT.md) for checks and remaining validation limits.
+- **ROS CLI fails to import rclpy.** Check that the Jazzy underlay was sourced.
+  On Ubuntu 24.04, `liblttng-ust1t64` supplies `liblttng-ust.so.1` and
+  `libspdlog1.12` supplies `libspdlog.so.1.12`. The dependency script installs
+  both. Use `ldd` on the extension named in the traceback to check for other
+  unresolved libraries.
+- **The bridge cannot load libOpenIGTLink.** Confirm the library was built for
+  the current machine. Use the library path in section 1 or set
+  `FBG_OPENIGTL_DIR` for the launcher.
+- **Slicer stays in WAIT.** Verify the bridge is running, the client host and
+  port match the bridge, and any firewall permits the connection.
+- **No reconstructed shape.** Check the receiver logs, the sensor array
+  lengths, and the interrogator error flag. The spatial profile also checks
+  sensor geometry and channel selection at startup.
+- **Slicer shows 19 poses.** Check the launch mode and the bridge input topic.
+  The default bridge subscribes to the primary shape. It can also be pointed
+  at the [optional comparison topic](SPATIAL_SHAPE_COMPARISON.md).

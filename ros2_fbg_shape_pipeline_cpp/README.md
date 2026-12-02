@@ -1,7 +1,8 @@
 # ROS 2 FBG Shape Pipeline
 
 The C++ package implements TCP acquisition, calibrated angle processing, and
-piecewise-constant SE(3) reconstruction. See [architecture](docs/ARCHITECTURE.md)
+dense spatial SE(3) reconstruction on Ubuntu 24.04 and ROS 2 Jazzy.
+The 19-pose method is available as `legacy` mode. See [architecture](docs/ARCHITECTURE.md)
 and the [canonical full-stack protocol](../docs/SLICER_ROS2_OPENIGTLINK_PROTOCOL.md).
 
 ## Calibration
@@ -30,7 +31,7 @@ These commands deliberately omit the external bridge and Slicer adapter:
 
 ```bash
 cd ros2_fbg_shape_pipeline_cpp
-bash scripts/build_workspace.sh --ros-distro humble
+bash scripts/build_workspace.sh
 bash scripts/launch_pipeline.sh --tcp-host 127.0.0.1 --tcp-port 50012
 ```
 

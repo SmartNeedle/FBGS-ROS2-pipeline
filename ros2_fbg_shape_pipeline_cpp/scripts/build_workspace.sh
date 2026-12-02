@@ -12,8 +12,8 @@ Usage:
   bash ./scripts/build_workspace.sh [--ros-distro <name>] [--workspace <path>] [--use-local-build-dirs] [--no-clean]
 
 Options:
-  --ros-distro <name>      ROS 2 distro to source from /opt/ros/<name>.
-                           If omitted, auto-detects jazzy/humble or uses $ROS_DISTRO.
+  --ros-distro <name>       ROS 2 distribution (default: jazzy).
+                            Set FBG_ROS_SETUP for a setup file outside /opt/ros.
   --workspace <path>       Workspace root to build (default: current directory).
   --use-local-build-dirs   Store build/install/log under workspace (standard colcon behavior).
                            Default behavior uses $HOME/.cache/fbg_colcon/<workspace_name>/.
@@ -60,21 +60,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -n "$ROS_DISTRO_ARG" ]]; then
-  ROS_DISTRO="$ROS_DISTRO_ARG"
-elif [[ -d /opt/ros/jazzy ]]; then
-  ROS_DISTRO="jazzy"
-elif [[ -d /opt/ros/humble ]]; then
-  ROS_DISTRO="humble"
-elif [[ -n "${ROS_DISTRO:-}" ]]; then
-  ROS_DISTRO="$ROS_DISTRO"
-else
-  echo "Could not auto-detect ROS 2 distro. Re-run with --ros-distro <name>." >&2
+TARGET_DISTRO="${ROS_DISTRO_ARG:-jazzy}"
+ROS_SETUP="${FBG_ROS_SETUP:-/opt/ros/${TARGET_DISTRO}/setup.bash}"
+if [[ ! -r "$ROS_SETUP" ]]; then
+  echo "Cannot read $ROS_SETUP. Set FBG_ROS_SETUP to the ROS underlay setup file." >&2
   exit 1
 fi
-
-if [[ ! -f "/opt/ros/${ROS_DISTRO}/setup.bash" ]]; then
-  echo "Missing /opt/ros/${ROS_DISTRO}/setup.bash. Install ROS first." >&2
+set +u
+source "$ROS_SETUP"
+set -u
+if [[ "${ROS_DISTRO:-}" != "$TARGET_DISTRO" ]]; then
+  echo "Expected ROS 2 $TARGET_DISTRO after sourcing $ROS_SETUP." >&2
   exit 1
 fi
 
@@ -98,12 +94,6 @@ if [[ "$NO_CLEAN" -eq 0 ]]; then
 fi
 
 mkdir -p "$BUILD_BASE" "$INSTALL_BASE" "$LOG_BASE"
-
-# ROS setup scripts may reference unset variables; temporarily disable nounset.
-# shellcheck disable=SC1090
-set +u
-source "/opt/ros/${ROS_DISTRO}/setup.bash"
-set -u
 
 echo "Using ROS 2 distro: ${ROS_DISTRO}"
 echo "Workspace: ${WORKSPACE_DIR}"

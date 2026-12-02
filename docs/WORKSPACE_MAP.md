@@ -11,8 +11,9 @@
 | scripts | Full-stack build/launch and dependency initialization |
 | tests | Portable contract tests and ROS integration checks |
 | docs | Canonical setup, audit, and dependency documentation |
-| .github/workflows | ROS Humble Linux build and regression tests |
+| .github/workflows | Ubuntu 24.04 and ROS 2 Jazzy build and regression tests |
 
-OpenIGTLink-build is generated locally and ignored. Colcon build/install/log
-outputs normally live under ~/.cache/fbg_colcon/<repository-name>_slicer.
+The full-stack Colcon and OpenIGTLink build outputs normally live under
+`~/.cache/fbg_colcon/<repository-name>_jazzy`. The core-only build uses a
+separate cache.
 Do not copy generated build trees between machines.

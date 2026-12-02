@@ -19,6 +19,7 @@ def generate_launch_description():
             "compact_topic": LaunchConfiguration("compact_topic"),
             "compact_enabled": LaunchConfiguration("compact_enabled"),
             "sensor_input_topic": LaunchConfiguration("sensor_input_topic"),
+            "reconstruction_mode": LaunchConfiguration("reconstruction_mode"),
             "enable_spatial_shape": LaunchConfiguration("enable_spatial_shape"),
         }.items(),
     )
@@ -41,6 +42,8 @@ def generate_launch_description():
         DeclareLaunchArgument("compact_topic", default_value="/needle/fbg_sensor_frame"),
         DeclareLaunchArgument("compact_enabled", default_value="true"),
         DeclareLaunchArgument("sensor_input_topic", default_value="/needle/fbg_sensor_frame"),
+        DeclareLaunchArgument("reconstruction_mode", default_value="spatial",
+                              choices=["spatial", "legacy"]),
         DeclareLaunchArgument("enable_spatial_shape", default_value="false"),
         DeclareLaunchArgument("mode", default_value="server"),
         DeclareLaunchArgument("bridge_ip", default_value="127.0.0.1"),

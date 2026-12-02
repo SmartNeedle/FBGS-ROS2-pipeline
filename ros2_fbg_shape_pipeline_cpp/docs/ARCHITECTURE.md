@@ -8,6 +8,7 @@ Real interrogator TCP server OR local simulated TCP server
                        -> /needle/fbg_frame (complete FbgFrame for inspection)
   -> curvature_processor_node -> /needle/state/curvatures (CurvatureFrame)
                             -> /needle/state/current_shape (PoseArray, mm)
+                               106 poses (spatial) or 19 (legacy)
   -> local ros2_smartneedle_adapter
   -> IGTL_POINT_OUT + IGTL_STRING_OUT
   -> untouched external ros2_igtl_bridge
@@ -45,7 +46,25 @@ Selected measurements: 18 positions from 11.592254970012 through
 Curvature stays in 1/mm. Gains are unity. Angles use calibrated signs/offsets.
 kx = curvature*cos(angle), ky = curvature*sin(angle), kz = 0.
 
-Each selected curvature represents one constant-curvature longitudinal segment.
+The default spatial mode maps the 18 calibrated observations onto a
+106-node longitudinal grid using a fixed 212-by-36 matrix. It packs the
+sine components first, followed by the cosine components. The fitted
+components are converted back to the ROS x/y order before integration.
+It uses the live angle calibration and the current frame, without temporal
+averaging. The model checks the channel indices, sensor positions, and needle
+length at startup. See [reconstruction modes](../../docs/SPATIAL_SHAPE_COMPARISON.md).
+
+The spatial integrator starts at the identity pose at the physical base.
+For each grid interval of length ds (at most 2 mm), it averages the two
+endpoint curvature vectors and composes the corresponding constant-twist
+SE(3) exponential. It publishes the base and every integrated grid point
+through the calibrated tip. Both modes use the same closed-form SE(3)
+exponential with a small-angle approximation near zero.
+
+### Legacy reconstruction
+
+In legacy mode, each selected curvature represents one constant-curvature
+longitudinal segment.
 For N measurement positions p, boundaries are b[0]=0,
 b[i]=(p[i-1]+p[i])/2 for i=1..N-1, and b[N]=total length.
 The measurements need not be exact geometric centers of the end segments.
@@ -91,8 +110,7 @@ Changing tcp_host or tcp_port reconnects to the selected source while all ROS
 nodes stay alive. Existing downstream samples may finish during the switch;
 new samples take over without smoothing or blending.
 
-Header strings retain the collaborator format:
-YYYY-MM-DD HH:MM:SS.mmm;input_sequence;point_count;needle.
+Header strings use `YYYY-MM-DD HH:MM:SS.mmm;input_sequence;point_count;needle`.
 Source timestamps are retained in FbgFrame/CurvatureFrame; PoseArray uses ROS
 receipt time. POINT and STRING are separate ROS messages and are not atomic.
 Slicer frame rate and synchronized UI updates require target-machine testing.
