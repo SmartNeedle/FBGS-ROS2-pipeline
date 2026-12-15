@@ -45,6 +45,7 @@ class RobotListener:
     def __init__(self, joint_states_topic, joint_names, skin_entry_topic, base_frame):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
         from rclpy.signals import SignalHandlerOptions
         from geometry_msgs.msg import PointStamped
         from sensor_msgs.msg import JointState
@@ -60,7 +61,10 @@ class RobotListener:
         rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         self.node = rclpy.create_node("mock_fbg_stream_server_reactive")
         self.node.create_subscription(JointState, joint_states_topic, self.on_joint_states, 10)
-        self.node.create_subscription(PointStamped, skin_entry_topic, self.on_skin_entry, 10)
+        # Transient local: also the skin entry sent before this server started (Slicer keeps the last one)
+        skin_entry_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                                    durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.node.create_subscription(PointStamped, skin_entry_topic, self.on_skin_entry, skin_entry_qos)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self.node)
         self.node.create_timer(0.5, self.transform_skin_entry)
